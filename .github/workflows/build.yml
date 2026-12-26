@@ -1,0 +1,91 @@
+name: Extrair zip e gerar APK
+# Duas formas de usar:
+#  1) Envie um .zip para a raiz do repositorio (Add file > Upload files): ele e extraido, salvo e o APK sai em seguida.
+#  2) Envie arquivos soltos normalmente: pula a extracao e so gera o APK.
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Extrair o zip (se houver um .zip na raiz)
+        run: |
+          set -e
+          ZIP=$(ls *.zip 2>/dev/null | head -1 || true)
+          if [ -z "$ZIP" ]; then
+            echo "Nenhum .zip na raiz: indo direto para o build."
+            exit 0
+          fi
+          echo "Extraindo: $ZIP"
+          rm -rf /tmp/novo && mkdir /tmp/novo
+          unzip -q "$ZIP" -d /tmp/novo
+          # se o zip tem uma pasta unica por fora (ex.: VYBE-Android), entra nela
+          cd /tmp/novo
+          if [ "$(ls -A | wc -l)" -eq 1 ] && [ -d "$(ls -A | head -1)" ]; then cd "$(ls -A | head -1)"; fi
+          # o GitHub nao deixa este fluxo alterar .github/workflows: ignora essa pasta
+          rm -rf .github
+          NOVO=$(pwd)
+          cd "$GITHUB_WORKSPACE"
+          # se o projeto ja esta numa subpasta, extrai la; senao, na raiz
+          EXISTING=$(find . -name settings.gradle.kts -not -path "./.git/*" | head -1)
+          if [ -n "$EXISTING" ]; then TARGET=$(dirname "$EXISTING"); else TARGET="."; fi
+          echo "Destino: $TARGET"
+          cp -a "$NOVO"/. "$GITHUB_WORKSPACE/$TARGET"/
+          rm -f "$ZIP"
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git add -A
+          git commit -m "Atualizacao extraida do zip" || echo "Sem mudancas para salvar."
+          git push
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Compilar APK
+        run: |
+          SETTINGS=$(find . -name settings.gradle.kts -not -path "./.git/*" | head -1)
+          if [ -z "$SETTINGS" ]; then
+            echo "ERRO: settings.gradle.kts nao foi enviado ao repositorio. Envie TODOS os arquivos do projeto."
+            ls -R | head -50
+            exit 1
+          fi
+          DIR=$(dirname "$SETTINGS")
+          echo "Projeto encontrado em: $DIR"
+          cd "$DIR"
+          set +e
+          gradle assembleDebug --no-daemon --console=plain > build.log 2>&1
+          CODE=$?
+          set -e
+          echo "================ ERROS DO KOTLIN (linhas e:) ================"
+          grep -E "^e: " build.log | sed 's#file://.*/app/src#app/src#' | head -80 || true
+          echo "============================================================="
+          if [ $CODE -ne 0 ]; then
+            { echo "### Erros de compilacao"; echo '```'; grep -E "^e: |What went wrong" -A2 build.log | head -80; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          tail -n 5 build.log
+          exit $CODE
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: build-log
+          path: "**/build.log"
+          if-no-files-found: ignore
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VYBE-Player-APK
+          path: "**/build/outputs/apk/debug/*.apk"
