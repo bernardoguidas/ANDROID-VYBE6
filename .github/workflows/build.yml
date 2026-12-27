@@ -1,7 +1,7 @@
 name: Extrair zip e gerar APK
 # Duas formas de usar:
 #  1) Envie um .zip para a raiz do repositorio (Add file > Upload files): ele e extraido, salvo e o APK sai em seguida.
-#  2) Envie arquivos soltos normalmente: pula a extracao e so gera o APK.
+#  2) Envie arquivos soltos normalmente pula a extracao e so gera o APK.
 on:
   push:
   workflow_dispatch:
